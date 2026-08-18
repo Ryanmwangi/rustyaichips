@@ -1,0 +1,39 @@
+# Workspace root for the RustyAIChip software stack.
+#
+# This workspace implements the *Phase 0* deliverables from plan.md: a
+# software-only, fully-working model of the RustyAIChip compiler and
+# runtime pipeline described in TR-TEG-2026-RAC-001, so the design can be
+# exercised end-to-end (Rust source -> SDK -> RAIR -> static scheduler ->
+# RAISA -> simulator -> result) before any physical silicon exists.
+#
+# See README.md for a guided tour of the crates and how they map onto the
+# architecture diagram in the technical report, and plan.md for the
+# project-level roadmap and the research questions that are *not* yet
+# solved by this codebase (most importantly Conjecture 5.1 / Open Problem
+# 5.1 around lifetime-driven scheduling).
+[workspace]
+resolver = "2"
+members = [
+    "crates/raisa-types",
+    "crates/raisa-ir",
+    "crates/raisa-isa",
+    "crates/raisa-scheduler",
+    "crates/raisa-core",
+    "crates/raisa-sim",
+    "crates/raisa-runtime",
+]
+
+[workspace.package]
+edition = "2021"
+authors = ["Tilil Engineering Group"]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tilil-engineering/rusty-ai-chip"
+
+[workspace.dependencies]
+raisa-types = { path = "crates/raisa-types" }
+raisa-ir = { path = "crates/raisa-ir" }
+raisa-isa = { path = "crates/raisa-isa" }
+raisa-scheduler = { path = "crates/raisa-scheduler" }
+raisa-core = { path = "crates/raisa-core" }
+raisa-sim = { path = "crates/raisa-sim" }
+raisa-runtime = { path = "crates/raisa-runtime" }

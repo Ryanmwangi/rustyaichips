@@ -1,0 +1,13 @@
+[package]
+name = "raisa-scheduler"
+version = "0.1.0"
+description = "The static scheduler: assigns SRAM banks and photonic weight-bank slots to tensors from their lifetime intervals (report section 5.3, Conjecture 5.1), and lowers a scheduled RAIR graph to a RAISA Program (report section 10.2, steps 3-4)."
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+raisa-types = { workspace = true }
+raisa-ir = { workspace = true }
+raisa-isa = { workspace = true }

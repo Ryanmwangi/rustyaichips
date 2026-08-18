@@ -17,6 +17,7 @@ members = [
     "crates/raisa-types",
     "crates/raisa-ir",
     "crates/raisa-isa",
+    "crates/raisa-scheduler",
 ]
 
 [workspace.package]

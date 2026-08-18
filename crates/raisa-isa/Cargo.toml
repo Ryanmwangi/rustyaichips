@@ -1,0 +1,11 @@
+[package]
+name = "raisa-isa"
+version = "0.1.0"
+description = "RAISA: the RustyAI Instruction Set Architecture. Instruction encoding and Program container for every class listed in report section 5.1."
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+raisa-types = { workspace = true }

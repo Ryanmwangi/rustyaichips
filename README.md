@@ -15,21 +15,28 @@ compiler pipeline and runtime the report describes — from an ergonomic
 Rust SDK, through an intermediate representation and a static scheduler,
 down to an instruction set and a simulator that actually executes it and
 enforces the ownership/lifetime rules the hardware is supposed to
-guarantee. Read the **[Scope and honesty](#scope-and-honesty)** section
-below before assuming any particular claim in the original report is
-"done."
+guarantee — plus software stand-ins for what report Roadmap Phases 1–4
+each validate (photonic characterization, a hardware resource budget,
+multi-tile/multi-package simulation, and basic developer tooling). Read
+the **[Scope and honesty](#scope-and-honesty)** section below before
+assuming any particular claim in the original report is "done."
 
 ## Quick start
 
 ```sh
-cargo test --workspace                             # 28 tests across 7 crates
-cargo run -p raisa-runtime --example attention_head # the full pipeline, end to end
+cargo test --workspace                             # 53 tests across 9 crates
+cargo run -p raisa-runtime --example attention_head # the full compiler pipeline, end to end
+cargo run -p raisa-runtime --example multi_tile_pipeline  # + routed across a 2-tile package
+cargo run -p raisa-cli -- demo                      # the same pipeline via the raisactl CLI
 ```
 
-The example compiles report Listing 1's `attention_scores` kernel
-(`Q @ K^T`), runs it through every stage of the pipeline, and prints the
-compiled RAISA program, each tensor's computed lifetime interval, the
-numeric result, and a full instruction-by-instruction execution trace.
+The `attention_head` example compiles report Listing 1's `attention_scores`
+kernel (`Q @ K^T`), runs it through every stage of the pipeline, and
+prints the compiled RAISA program, each tensor's computed lifetime
+interval, the numeric result, and a full instruction-by-instruction
+execution trace. `raisactl` (run `cargo run -p raisa-cli -- help` for the
+full list) wraps the same pipeline plus the Phase 1/2 stand-ins into a
+single command-line entry point.
 
 ## Architecture
 
@@ -66,10 +73,23 @@ numeric result, and a full instruction-by-instruction execution trace.
  ┌─────────────────┐      ┌──────────────────┐
  │  raisa-runtime   │─────▶│    raisa-sim     │  Machine: executes a
  │  Device<Machine> │      │  ("the chip")     │  Program, enforces
- │  agent contexts, │      └──────────────────┘  ownership/lifetime rules,
- │  KV-cache,       │                             models the photonic
- │  tool calls      │                             core's precision budget.
- └──────────────────┘
+ │  agent contexts, │      └────────┬─────────┘  ownership/lifetime rules,
+ │  KV-cache,       │               │            models the photonic
+ │  tool calls      │               │            core's precision budget.
+ └──────────────────┘               ▼
+                           ┌──────────────────┐
+                           │  Package / Rack   │  Phase 3/4: several Machine
+                           │  (raisa-sim)      │  tiles/packages, fixed-latency
+                           └──────────────────┘  RustyLink hops between them.
+
+ raisa-characterization ──▶ feeds SchedulerConfig::photonic_quant_bits,
+ (Phase 1 stand-in)          MachineConfig::adc_bits, and PHO.CALIBRATE
+                              placement in a compiled Program.
+
+ raisa-types::TileBudget ──▶ checked against SchedulerConfig by
+ (Phase 2 stand-in)           raisa-scheduler::budget.
+
+ raisa-cli (raisactl) ──▶ a CLI over all of the above (Phase 4 tooling).
 ```
 
 Every arrow above is a real Rust dependency between real crates you can
@@ -78,13 +98,15 @@ diagram is not aspirational.
 
 | Crate | Report section(s) | What it is |
 |---|---|---|
-| [`raisa-types`](crates/raisa-types) | §5.2 (Def. 5.1) | Dependency-free vocabulary: `TensorCapability`, `Permission`, `Residency`, `LifetimeInterval`. |
+| [`raisa-types`](crates/raisa-types) | §5.2 (Def. 5.1), Table 1 | Dependency-free vocabulary: `TensorCapability`, `Permission`, `Residency`, `LifetimeInterval`, `TileBudget`. |
 | [`raisa-ir`](crates/raisa-ir) | §10.2 step 2 | RAIR: the dataflow graph `Graph` builder, plus lifetime-interval computation. |
 | [`raisa-isa`](crates/raisa-isa) | §5.1 | RAISA: the `Instruction` enum and `Program` container. |
-| [`raisa-scheduler`](crates/raisa-scheduler) | §5.3, §10.2 steps 3–4 | Static SRAM/photonic-bank allocation (`alloc`) + RAISA codegen (`codegen`). |
+| [`raisa-scheduler`](crates/raisa-scheduler) | §5.3, §10.2 steps 3–4, Table 1 | Static SRAM/photonic-bank allocation (`alloc`), RAISA codegen (`codegen`), Table-1 budget validation (`budget`). |
 | [`raisa-core`](crates/raisa-core) | Listing 1, §10.1 | The SDK: `Tensor`, `KernelBuilder`. What a kernel author writes against. |
-| [`raisa-sim`](crates/raisa-sim) | §6, §7, §8 | The RAISA instruction-set simulator: `Machine`. |
-| [`raisa-runtime`](crates/raisa-runtime) | §8, plan.md Interface D | `Device`: loads compiled kernels, manages agent contexts/KV-cache/tool calls. |
+| [`raisa-sim`](crates/raisa-sim) | §6, §7, §8, §9 | The RAISA instruction-set simulator: `Machine`, plus multi-tile `Package`/`Rack`. |
+| [`raisa-runtime`](crates/raisa-runtime) | §7, §8, plan.md Interface D | `Device`: loads compiled kernels, manages agent contexts/KV-cache/tool calls, model partitioning. |
+| [`raisa-characterization`](crates/raisa-characterization) | §6.3, §6.4, Open Problem 6.1 | Phase 1 stand-in: fits drift/precision models from (synthetic) samples, feeds compiler/sim configs. |
+| [`raisa-cli`](crates/raisa-cli) | Phase 4 "developer tooling" | `raisactl`: a command-line entry point over the whole pipeline. |
 
 ## How to navigate this codebase
 
@@ -154,11 +176,34 @@ solved, here is exactly what this codebase does and does not do:
   shape preservation, not to be numerically correct against a real
   rotary-embedding schedule.
 
+**What Phases 1–4 mean in this codebase** (there is no fab access here,
+so none of this is fabrication — see `plan.md` §14 for the phase-by-phase
+status):
+- **Phase 1** (`raisa-characterization`): `DriftModel`/`PrecisionModel`
+  are fit from `fixtures::synthetic_drift_samples()` /
+  `synthetic_precision_samples()` — **explicitly synthetic, made-up data**,
+  not measurements from any physical device. What's real is the fitting →
+  calibration-cadence → `PHO.CALIBRATE`-insertion → config-feedback
+  pipeline itself; swap the fixtures for a real test chip's log and
+  nothing downstream needs to change.
+- **Phase 2** (`raisa_types::TileBudget`, `raisa_scheduler::budget`):
+  report Table 1's numbers encoded as data and checked against, not a
+  fabricated/validated tile. `photonic_weight_slots` on `TileBudget` is
+  flagged in its own doc comment as this workspace's own assumption, since
+  Table 1 doesn't give an explicit slot count.
+- **Phase 3/4** (`raisa_sim::Package`/`Rack`): several simulated `Machine`
+  tiles/packages connected by a fixed-latency hop, matching report §9's
+  "no dynamic routing" requirement — not real photonic-interposer or
+  fiber integration, since there is nothing physical to integrate.
+- **Phase 4 tooling** (`raisa-cli`, `Device::round_robin_tool_calls`,
+  `raisa_runtime::partition`, `Machine::summary`): real, if intentionally
+  minimal — a CLI, model-layer partitioning, multi-context scheduling, and
+  telemetry counters, none of it requiring hardware to exist.
+
 **What's out of scope entirely (and tracked in `plan.md` as such):**
-- Real silicon, real optics, real thermal characterization.
-- Multi-tile / multi-package / RustyLink congestion modeling (RustyLink
-  is deterministic-latency by design, so there is nothing to model beyond
-  the fixed per-hop delay `Instruction::TileRoute` already carries).
+- Real silicon, real optics, real thermal characterization — the actual
+  fabrication and measurement work every "software stand-in" above is
+  explicitly *not* a substitute for.
 - **Open Problem 5.1**: recurrent/autoregressive-decode scheduling (a
   growing KV-cache). `raisa-ir::Graph` only ever builds acyclic,
   straight-line kernels, and `raisa-scheduler` is only validated for that
@@ -173,9 +218,11 @@ Never Be Treated as Finished Requirements."
 
 ```sh
 cargo build --workspace          # build every crate
-cargo test --workspace           # run all unit + doc tests (28 today)
+cargo test --workspace           # run all unit + doc tests (53 today)
 cargo clippy --workspace --all-targets   # lint
-cargo run -p raisa-runtime --example attention_head   # run the demo
+cargo run -p raisa-runtime --example attention_head       # run the compiler-pipeline demo
+cargo run -p raisa-runtime --example multi_tile_pipeline  # + routed across a 2-tile package
+cargo run -p raisa-cli -- demo|budget|characterize         # the CLI over all of the above
 ```
 
 Each crate can also be built/tested in isolation with `-p <crate-name>`,

@@ -15,12 +15,6 @@
 resolver = "2"
 members = [
     "crates/raisa-types",
-    "crates/raisa-ir",
-    "crates/raisa-isa",
-    "crates/raisa-scheduler",
-    "crates/raisa-core",
-    "crates/raisa-sim",
-    "crates/raisa-runtime",
 ]
 
 [workspace.package]

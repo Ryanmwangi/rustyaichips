@@ -1,0 +1,10 @@
+[package]
+name = "raisa-types"
+version = "0.1.0"
+description = "Foundational types shared across the RustyAIChip toolchain: tensor capabilities, ownership/lifetime tags, permissions and residency classes (report section 5.2)."
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]

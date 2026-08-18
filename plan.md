@@ -334,25 +334,60 @@ corrected on sight.
 **Exit criterion:** a Rust program flows end-to-end through compiler → RAIR → scheduler →
 RAISA → simulator and produces a correct result.
 
+**Status: implemented.** The full `raisa-types` → `raisa-ir` → `raisa-scheduler` → `raisa-isa`
+→ `raisa-sim` → `raisa-runtime` pipeline exists, is tested, and the exit criterion is runnable
+today (`cargo run -p raisa-runtime --example attention_head`). See the root README for the
+crate-by-crate map and its "Scope and honesty" section for exactly what is and isn't real
+(no real `rustc_codegen_raisa` backend; lifetime intervals are structurally derived, not read
+from a real borrow checker).
+
 ### Phase 1 — Photonic test structures
 Small-scale MZI mesh + microring weight-bank test chips validate precision/noise budget (§9)
 and begin resolving the thermal-drift open problem (§9/Open Problem 6.1). Software builds
 matching simulator models fed by these measurements.
+
+**Status: software stand-in implemented (`raisa-characterization`).** There is no fab access
+in this project, so nothing here is a real measurement campaign. What exists is the *analysis
+pipeline* such a campaign's data would flow through: `DriftModel`/`PrecisionModel` fit from
+sample data, `insert_calibration()` statically placing `PHO.CALIBRATE` from the fitted model
+(directly targeting Open Problem 6.1), and `recommended_scheduler_config()`/
+`recommended_machine_config()` closing the loop into the compiler/simulator. The sample data
+itself (`raisa_characterization::fixtures`) is explicitly synthetic — swapping in a real test
+chip's measurement log requires no change downstream of where the samples come from.
 
 ### Phase 2 — Electronic tile
 RustCores, ownership MMU, static-scheduler hardware, non-linear unit fabricated/validated
 independently (reuses Rusty Chip MMU lineage). Software runs against electronic
 prototype/simulator.
 
+**Status: software stand-in implemented (`raisa_types::TileBudget` + `raisa_scheduler::budget`).**
+No tile is fabricated here; `TileBudget` encodes report Table 1's illustrative resource target
+as data, and `budget::validate_config`/`budget::validate_tensor_sizes` check a scheduler
+configuration and its compiled tensors against it, so "does this kernel fit the target tile"
+has a concrete, checkable answer.
+
 ### Phase 3 — Integrated package
 Electronic die + photonic die + interposer + laser integrated. Validates photonic + electronic
 computation together, compiler-generated instructions, static scheduling, SRAM, ownership,
 RustyLink single-hop, thermal behavior.
 
+**Status: software stand-in implemented (`raisa_sim::Package`).** Models the one part of this
+phase that's a software question: does an ownership-tagged tensor survive a fixed-latency
+RustyLink hop between two independently-simulated tiles, with the MMU re-validating on arrival?
+See `cargo run -p raisa-runtime --example multi_tile_pipeline` for the compiler's own output
+routed across a two-tile package end to end.
+
 ### Phase 4 — Rack-scale system
 Multi-package interconnect; production compiler/SDK/runtime; agent framework; KV-cache
 management at scale; model partitioning; monitoring; developer tooling; formal-verification
 programme initiated. Benchmark against target workloads.
+
+**Status: partially implemented in software.** `raisa_sim::Rack` (multi-package interconnect,
+fiber-latency hop distinct from `Package`'s intra-package hop), `raisa_runtime::partition`
+(round-robin / least-loaded layer-to-package assignment), `Device::round_robin_tool_calls`
+(multiple agent contexts sharing one device), `Machine::summary()` (monitoring/telemetry), and
+`raisactl` (a CLI entry point, `raisa-cli`) all exist. Formal verification (report §10.2 step 5)
+remains explicit future work — not attempted anywhere in this codebase.
 
 ### Dependency shape (not a straight line)
 ```

@@ -22,6 +22,7 @@ members = [
     "crates/raisa-sim",
     "crates/raisa-runtime",
     "crates/raisa-characterization",
+    "crates/raisa-cli",
 ]
 
 [workspace.package]

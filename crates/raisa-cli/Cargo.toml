@@ -1,0 +1,21 @@
+[package]
+name = "raisa-cli"
+version = "0.1.0"
+description = "raisactl: a minimal command-line entry point tying the whole RustyAIChip pipeline together (report Phase 4's 'developer tooling' deliverable, plan.md section 5.9)."
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "raisactl"
+path = "src/main.rs"
+
+[dependencies]
+raisa-types = { workspace = true }
+raisa-isa = { workspace = true }
+raisa-core = { workspace = true }
+raisa-scheduler = { workspace = true }
+raisa-sim = { workspace = true }
+raisa-runtime = { workspace = true }
+raisa-characterization = { workspace = true }

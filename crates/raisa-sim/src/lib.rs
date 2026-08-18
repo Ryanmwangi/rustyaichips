@@ -119,6 +119,20 @@ impl Default for MachineConfig {
     }
 }
 
+/// Instruction/resource counters for one [`Machine`], as of whenever
+/// [`Machine::summary`] was called. See that method's docs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MachineSummary {
+    pub cycles: u64,
+    pub photonic_matmuls: u64,
+    pub weight_loads: u64,
+    pub calibrations: u64,
+    pub nonlinear_ops: u64,
+    pub tensors_killed: u64,
+    pub tool_calls_issued: u64,
+    pub tiles_routed_over: u64,
+}
+
 /// Per-agent-context bookkeeping (report §8).
 #[derive(Debug, Clone, Default)]
 struct ContextState {
@@ -209,6 +223,36 @@ impl Machine {
 
     pub fn calibration_count(&self, slot: SlotId) -> u32 {
         self.calibrations.get(&slot).copied().unwrap_or(0)
+    }
+
+    /// A point-in-time telemetry snapshot: instruction/resource counters
+    /// useful for monitoring and benchmarking (plan.md §5.6/§5.9's
+    /// "diagnostics/telemetry" and "profiler" deliverables), derived from
+    /// [`Machine::trace`] rather than tracked separately, so it can never
+    /// drift out of sync with what actually happened.
+    pub fn summary(&self) -> MachineSummary {
+        let mut summary = MachineSummary {
+            cycles: self.cycles,
+            ..Default::default()
+        };
+        for line in &self.trace {
+            if line.starts_with("PHO.MATMUL") {
+                summary.photonic_matmuls += 1;
+            } else if line.starts_with("PHO.LOAD_WEIGHTS") {
+                summary.weight_loads += 1;
+            } else if line.starts_with("PHO.CALIBRATE") {
+                summary.calibrations += 1;
+            } else if line.starts_with("non-linear op") || line.starts_with("NL.GELU") {
+                summary.nonlinear_ops += 1;
+            } else if line.starts_with("KILL") {
+                summary.tensors_killed += 1;
+            } else if line.contains("yields its PTC time-slice") {
+                summary.tool_calls_issued += 1;
+            } else if line.contains("routed") && line.contains("RustyLink") {
+                summary.tiles_routed_over += 1;
+            }
+        }
+        summary
     }
 
     fn require_alive(&self, id: TensorId) -> Result<(), SimError> {
@@ -627,5 +671,21 @@ mod tests {
         let mut machine = Machine::new(MachineConfig::default());
         machine.run(&program, HashMap::new()).unwrap();
         assert_eq!(machine.calibration_count(SlotId(2)), 2);
+    }
+
+    #[test]
+    fn summary_counts_photonic_and_kill_instructions() {
+        let (program, ..) = small_matmul_program(8);
+        let mut machine = Machine::new(MachineConfig::default());
+        let mut inputs = HashMap::new();
+        inputs.insert(TensorId(0), vec![1.0, 2.0, 3.0, 4.0]);
+        inputs.insert(TensorId(1), vec![5.0, 6.0, 7.0, 8.0]);
+        machine.run(&program, inputs).unwrap();
+
+        let summary = machine.summary();
+        assert_eq!(summary.photonic_matmuls, 1);
+        assert_eq!(summary.weight_loads, 1);
+        assert_eq!(summary.tensors_killed, 2);
+        assert_eq!(summary.cycles, machine.cycles);
     }
 }

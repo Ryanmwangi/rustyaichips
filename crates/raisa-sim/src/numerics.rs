@@ -156,7 +156,7 @@ pub fn rms_norm_rows(data: &[f32], rows: usize, cols: usize) -> Vec<f32> {
 /// photonic core's low-bit outputs and existing quantized-inference
 /// practice).
 pub fn gelu(data: &[f32]) -> Vec<f32> {
-    const SQRT_2_OVER_PI: f32 = 0.7978845608;
+    const SQRT_2_OVER_PI: f32 = 0.797_884_6;
     data.iter()
         .map(|&x| 0.5 * x * (1.0 + (SQRT_2_OVER_PI * (x + 0.044715 * x.powi(3))).tanh()))
         .collect()

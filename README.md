@@ -1,12 +1,17 @@
 # RustyAIChip
 
-A software implementation of the **Phase 0** deliverables described in
-Tilil Engineering Group's technical report TR-TEG-2026-RAC-001,
-*"RustyAIChip: A Rust-Native, Deterministic-Dataflow, Partly-Photonic
-Accelerator Architecture for Agentic AI Workloads"* — a proposal for a
-Rust-native, deterministic-dataflow, partly-photonic AI accelerator. See
-[`plan.md`](plan.md) for the full project plan this codebase implements a
-slice of; `plan.md` §1–§17 summarizes every part of the report this
+A software implementation of Tilil Engineering Group's technical report
+TR-TEG-2026-RAC-001, *"RustyAIChip: A Rust-Native, Deterministic-Dataflow,
+Partly-Photonic Accelerator Architecture for Agentic AI Workloads"* — a
+proposal for a Rust-native, deterministic-dataflow, partly-photonic AI
+accelerator. **Phase 0** (the compiler/SDK/simulator pipeline) is fully
+implemented; **Phases 1–4** (photonic characterization, an electronic-tile
+resource budget, multi-tile/multi-package integration, and rack-scale
+tooling) each have a software stand-in for the part of that phase that is
+representable in code — none of them involve real fabrication, since
+there is no fab access in this project. See [`plan.md`](plan.md) for the
+full project plan this codebase implements, including a per-phase status
+note in §14; `plan.md` §1–§17 summarizes every part of the report this
 codebase draws on.
 
 This repository is **not** a fabricated chip, and it is **not** a fork of
@@ -15,11 +20,9 @@ compiler pipeline and runtime the report describes — from an ergonomic
 Rust SDK, through an intermediate representation and a static scheduler,
 down to an instruction set and a simulator that actually executes it and
 enforces the ownership/lifetime rules the hardware is supposed to
-guarantee — plus software stand-ins for what report Roadmap Phases 1–4
-each validate (photonic characterization, a hardware resource budget,
-multi-tile/multi-package simulation, and basic developer tooling). Read
-the **[Scope and honesty](#scope-and-honesty)** section below before
-assuming any particular claim in the original report is "done."
+guarantee. Read the **[Scope and honesty](#scope-and-honesty)** section
+below before assuming any particular claim in the original report is
+"done."
 
 ## Quick start
 
@@ -150,7 +153,7 @@ If you are new here, read in this order:
    each crate's API — e.g. `raisa-scheduler`'s tests directly demonstrate
    Conjecture 5.1's bank-reuse claim on a concrete three-tensor graph.
 
-## Scope and honesty
+## Scope
 
 Per `plan.md`'s explicit instruction not to treat every report claim as
 solved, here is exactly what this codebase does and does not do:

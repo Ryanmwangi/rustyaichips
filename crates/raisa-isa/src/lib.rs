@@ -92,12 +92,17 @@ pub enum Instruction {
     PhoCalibrate { bank: SlotId },
     /// Stream `activation` through the mesh against the weights already
     /// loaded in `bank`, accumulating into `dst` over `n_pulses` photonic
-    /// clock pulses.
+    /// clock pulses. `rhs_transposed` records whether the weight operand
+    /// should be read as `(N,K)` (the attention `QK^T` pattern) rather
+    /// than the plain `(K,N)` GEMM layout — RAISA has no separate
+    /// "transposed matmul" opcode, so the codegen that emits this
+    /// instruction folds the distinction into this flag instead.
     PhoMatmul {
         dst: TensorId,
         activation: TensorId,
         bank: SlotId,
         n_pulses: u32,
+        rhs_transposed: bool,
     },
     /// Flush the ADC/accumulator, finalizing `dst` in the electronic
     /// domain (report §6.3: "Post-electronic accumulation ... FP16/BF16").
@@ -166,9 +171,10 @@ impl fmt::Display for Instruction {
                 activation,
                 bank,
                 n_pulses,
+                rhs_transposed,
             } => write!(
                 f,
-                "PHO.MATMUL    {dst}, {activation}, bank={}, pulses={n_pulses}",
+                "PHO.MATMUL    {dst}, {activation}, bank={}, pulses={n_pulses}, rhs_transposed={rhs_transposed}",
                 bank.0
             ),
             Instruction::PhoDrain { dst } => write!(f, "PHO.DRAIN     {dst}"),

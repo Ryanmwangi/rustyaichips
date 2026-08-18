@@ -283,6 +283,7 @@ pub mod codegen {
                     activation,
                     bank: slot,
                     n_pulses,
+                    rhs_transposed: matches!(node.kind, OpKind::MatMulTransposed),
                 });
                 program.push(Instruction::PhoDrain { dst: node.output });
             } else {

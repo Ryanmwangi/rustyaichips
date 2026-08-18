@@ -35,6 +35,9 @@
 //! plan.md §13 for the list of hardware claims that remain unvalidated.
 
 pub mod numerics;
+pub mod package;
+
+pub use package::{Package, Rack};
 
 use numerics::XorShift64;
 use raisa_isa::{CtxId, Instruction, Program, ToolCallId};

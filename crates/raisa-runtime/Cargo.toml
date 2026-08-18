@@ -1,0 +1,14 @@
+[package]
+name = "raisa-runtime"
+version = "0.1.0"
+description = "The RustyAIChip device runtime: loads compiled kernels, manages agent contexts, KV-cache pinning/eviction, and tool-call yield/resume on top of a DeviceBackend (report sections 7-8; plan.md Interface D)."
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+raisa-types = { workspace = true }
+raisa-isa = { workspace = true }
+raisa-core = { workspace = true }
+raisa-sim = { workspace = true }

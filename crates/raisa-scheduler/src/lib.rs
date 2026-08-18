@@ -329,6 +329,7 @@ pub mod codegen {
     fn record_dtype(program: &mut Program, graph: &Graph, id: TensorId) {
         if let Some(cap) = graph.tensors().get(&id) {
             program.dtypes.insert(id, cap.dtype);
+            program.shapes.insert(id, cap.shape.clone());
         }
     }
 }

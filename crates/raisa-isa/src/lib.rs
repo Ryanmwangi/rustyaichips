@@ -16,7 +16,7 @@
 //! §5.1: "Interface B" in plan.md §12) that a compiler backend, a
 //! simulator, and eventually real silicon must all agree on independently.
 
-use raisa_types::{DType, SlotId, TensorId};
+use raisa_types::{DType, Shape, SlotId, TensorId};
 use std::fmt;
 
 /// Identifies one concurrent agent context (report §8: "agent 'threads'").
@@ -203,6 +203,12 @@ pub struct Program {
     /// (A real backend would carry this in a richer symbol table; kept
     /// minimal here since it is all `raisa-sim` needs.)
     pub dtypes: std::collections::HashMap<TensorId, DType>,
+    /// Statically-known shape recorded per tensor id — RAISA kernels only
+    /// ever operate on statically-known shapes (report §5), so this is
+    /// always fully populated for every tensor the program touches.
+    /// `raisa-sim` needs this to know how to reshape flat buffers for
+    /// matmul/softmax/etc.
+    pub shapes: std::collections::HashMap<TensorId, Shape>,
 }
 
 impl Program {

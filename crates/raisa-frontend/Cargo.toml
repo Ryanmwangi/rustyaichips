@@ -1,0 +1,16 @@
+[package]
+name = "raisa-frontend"
+version = "0.1.0"
+description = "Real-rustc-derived tensor permissions: compiles an ordinary Rust kernel signature with the real, unmodified rustc and reads its real MIR output to decide Exclusive vs Shared for each parameter, instead of a kernel author typing that by hand (report section 2.3 / Definition 5.1; see module docs for full context)."
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+raisa-types = { workspace = true }
+
+[dev-dependencies]
+raisa-core = { workspace = true }
+raisa-runtime = { workspace = true }
+raisa-sim = { workspace = true }

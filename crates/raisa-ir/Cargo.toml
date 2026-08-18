@@ -1,0 +1,11 @@
+[package]
+name = "raisa-ir"
+version = "0.1.0"
+description = "RAIR: the RustyAI Intermediate Representation. A dataflow graph of tensor/photonic/non-linear operations with borrow-checker-derived lifetime intervals (report section 10.2, step 2)."
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+raisa-types = { workspace = true }

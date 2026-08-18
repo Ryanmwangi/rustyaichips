@@ -15,6 +15,7 @@
 resolver = "2"
 members = [
     "crates/raisa-types",
+    "crates/raisa-ir",
 ]
 
 [workspace.package]

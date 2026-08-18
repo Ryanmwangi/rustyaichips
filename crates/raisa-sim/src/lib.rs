@@ -186,7 +186,7 @@ impl Machine {
     ) -> Result<(), SimError> {
         self.data.extend(inputs);
         for instr in &program.instructions {
-            self.step(program, instr)?;
+            self.execute_instruction(program, instr)?;
         }
         Ok(())
     }
@@ -238,7 +238,17 @@ impl Machine {
         Ok((shape.0[0], shape.0[1]))
     }
 
-    fn step(&mut self, program: &Program, instr: &Instruction) -> Result<(), SimError> {
+    /// Execute a single instruction against this machine's state.
+    ///
+    /// [`Machine::run`] is just this called in a loop over a program's
+    /// instructions. It is exposed separately for callers - `raisa-runtime`
+    /// in particular - that need to issue one-off ownership/agentic-
+    /// context instructions (e.g. `CTX.SPAWN`) outside of running a
+    /// compiled kernel body. Such instructions never look at `program`'s
+    /// shape metadata, so passing `&Program::default()` for them is safe;
+    /// only `PHO.*`/`NL.*` instructions require a `program` whose
+    /// `shapes` map actually covers the tensors involved.
+    pub fn execute_instruction(&mut self, program: &Program, instr: &Instruction) -> Result<(), SimError> {
         match instr {
             // ---- Ownership/Lifetime class ----
             Instruction::OwnAcquire { tensor } => {

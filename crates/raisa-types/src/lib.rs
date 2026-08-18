@@ -190,6 +190,17 @@ pub enum DType {
     F32,
 }
 
+impl DType {
+    /// Bytes occupied by one element — used by `raisa-scheduler`'s budget
+    /// validation to turn a tensor's shape into an SRAM footprint.
+    pub fn size_bytes(&self) -> u64 {
+        match self {
+            DType::F16 | DType::Bf16 => 2,
+            DType::F32 => 4,
+        }
+    }
+}
+
 /// A hardware-resident tensor descriptor: **Definition 5.1** verbatim.
 ///
 /// Every RAISA tensor/photonic instruction takes a `TensorCapability` (or
@@ -232,6 +243,75 @@ impl TensorCapability {
     }
 }
 
+/// A tile's hardware resource budget — a direct encoding of report **Table
+/// 1** ("Illustrative single-tile resource budget (engineering target, not
+/// fabricated)"). This is the Phase 2 ("electronic tile") software
+/// stand-in this workspace uses: rather than fabricating and measuring a
+/// real tile, [`TileBudget`] lets the rest of the pipeline (in particular
+/// `raisa-scheduler`'s budget validation) check a compiled kernel against
+/// the *declared* target capacity, so "does this kernel fit a RustyAIChip
+/// tile" has a concrete, checkable answer even before Phase 2 hardware
+/// exists.
+///
+/// Every field defaults to Table 1's own numbers; override them to model a
+/// smaller/larger tile design point.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TileBudget {
+    /// Table 1: "RustCores per tile — 4".
+    pub rust_cores: u32,
+    /// Table 1: "SRAM per tile — 24 MiB". Stored in bytes.
+    pub sram_bytes: u64,
+    /// Table 1: "Photonic Tensor Core — 64 x 64 MZI mesh". The mesh's
+    /// spatial width, i.e. how many co-propagating optical channels one
+    /// weight-bank slot can hold at once (report §6.2).
+    pub mesh_width: u32,
+    /// Table 1: "... 32 WDM channels".
+    pub wdm_channels: u32,
+    /// Table 1: "Tiles per die — 16".
+    pub tiles_per_die: u32,
+    /// Table 1: "Dies per package (chiplet) — 4".
+    pub dies_per_package: u32,
+    /// How many photonic microring weight-bank slots one tile's PTC
+    /// exposes. **Not** an explicit figure in report Table 1 (the table
+    /// describes the mesh/WDM geometry but not a discrete slot count) —
+    /// this is this workspace's own engineering assumption, kept as a
+    /// field on `TileBudget` (rather than hard-coded in the scheduler) so
+    /// it stays visible as exactly that: an assumption, overridable once a
+    /// real Phase 1/2 design point picks a real number.
+    pub photonic_weight_slots: u32,
+}
+
+impl Default for TileBudget {
+    /// Report Table 1's illustrative engineering target, verbatim.
+    fn default() -> Self {
+        TileBudget {
+            rust_cores: 4,
+            sram_bytes: 24 * 1024 * 1024,
+            mesh_width: 64,
+            wdm_channels: 32,
+            tiles_per_die: 16,
+            dies_per_package: 4,
+            photonic_weight_slots: 8,
+        }
+    }
+}
+
+impl TileBudget {
+    /// Total tiles in one package: `tiles_per_die * dies_per_package`
+    /// (report Table 1 + §11.1's chiplet plan).
+    pub fn tiles_per_package(&self) -> u32 {
+        self.tiles_per_die * self.dies_per_package
+    }
+
+    /// The maximum number of elements one photonic weight-bank slot can
+    /// hold loaded simultaneously: the mesh width times the WDM channel
+    /// count (report §6.2: "a 64-wide spatial mesh x 32-wide WDM gives
+    /// 2048-wide parallel MAC issue per photonic clock").
+    pub fn elements_per_pulse(&self) -> u32 {
+        self.mesh_width * self.wdm_channels
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -256,5 +336,23 @@ mod tests {
     fn only_exclusive_permission_allows_writes() {
         assert!(Permission::Exclusive.allows_write());
         assert!(!Permission::Shared(0.5).allows_write());
+    }
+
+    #[test]
+    fn default_tile_budget_matches_report_table_1() {
+        let budget = TileBudget::default();
+        assert_eq!(budget.rust_cores, 4);
+        assert_eq!(budget.sram_bytes, 24 * 1024 * 1024);
+        assert_eq!(budget.mesh_width, 64);
+        assert_eq!(budget.wdm_channels, 32);
+        assert_eq!(budget.tiles_per_package(), 16 * 4);
+        assert_eq!(budget.elements_per_pulse(), 64 * 32);
+    }
+
+    #[test]
+    fn dtype_byte_sizes_are_correct() {
+        assert_eq!(DType::F16.size_bytes(), 2);
+        assert_eq!(DType::Bf16.size_bytes(), 2);
+        assert_eq!(DType::F32.size_bytes(), 4);
     }
 }

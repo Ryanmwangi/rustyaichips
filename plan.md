@@ -435,33 +435,44 @@ photonic computation → agent runtime → correct result.
 
 ---
 
-## 16. Team Responsibility Summary
-
-| Role | One-line job |
-|---|---|
-| Application developer | Writes the AI application in Rust |
-| SDK team | Makes Rust express tensors, kernels, agent contexts |
-| Compiler team | Turns Rust into an exact execution plan + RAISA instructions |
-| Runtime team | Manages models, agent contexts, KV-caches, tool calls, comms at run time |
-| Hardware architecture | Defines what the chip must be capable of executing |
-| Digital hardware | Builds the electronic parts |
-| Photonics | Builds the optical matmul machinery |
-| Packaging/fabrication | Turns designs into physical silicon + working package |
-| Verification | Proves/tests software, compiler, and hardware behave correctly and safely |
-| PM | Keeps all teams converging on one system; owns interface contracts and milestone dependencies; keeps proven fact separate from research bets |
-
----
 
 ## 17. Immediate Next Actions
 
-1. Stand up the **RAISA instruction-set simulator** skeleton — this is the single highest-leverage
-   unblock for all software workstreams and requires no hardware to start.
-2. Draft the **RAISA ISA spec v0** (§7) jointly with hardware architecture — needed before
-   `rustc_codegen_raisa` or the scheduler can be more than a prototype.
-3. Scope an experiment to test **Conjecture 5.1** on a small set of representative kernel graphs
-   (e.g. attention QK^T, MLP GEMM) using synthetic lifetime data, independent of real hardware.
-4. Define the **SDK crate boundaries** (`raisa-core`/`raisa-runtime`/`raisa-types`/`raisa-model`)
-   and the minimal `Tensor`/`#[raisa_kernel]` surface needed for the Phase-0 exit criterion.
-5. Commission Phase 1 **photonic test-structure** specs (MZI mesh + microring bank) targeting
-   the precision/noise budget (§9) and thermal-drift open problem — this is the long-lead-time
-   item and should start in parallel with Phase 0 software work, not after it.
+*(Last refreshed against the actual codebase; see §14 for the full phase-by-phase status.)*
+
+**Closed since this list was first written:**
+
+1. ~~Stand up the RAISA instruction-set simulator skeleton~~ — **done**: `raisa-sim`, fully
+   implemented and tested (`Machine`, plus multi-tile `Package`/`Rack`).
+2. ~~Draft the RAISA ISA spec v0~~ — **done**: `raisa-isa` implements all 6 instruction classes
+   from §7.
+3. ~~Scope an experiment to test Conjecture 5.1 on representative kernel graphs~~ — **done**:
+   `raisa-scheduler`'s tests exercise interval-graph-coloring bank reuse on an attention
+   `QK^T`-shaped graph; see `raisa-scheduler`'s `schedule_reuses_banks_for_non_overlapping_lifetimes`
+   test.
+
+**Still open:**
+
+4. **Build `raisa-model`.** `raisa-core`/`raisa-runtime`/`raisa-types` (the SDK crate boundaries)
+   exist and are stable, but the fourth crate this item named — a real transformer-operator /
+   quantization / weight-loading / model-partitioning-in-practice library (§5.8) — was never
+   built. Kernels today are hand-assembled one op at a time via `KernelBuilder`; there is no
+   "load a real model and compile its layers" path yet.
+5. **Commission Phase 1 photonic test-structure specs.** Still not done, and cannot be done from
+   this codebase — it requires real people and a real fab/lab. `raisa-characterization` (built
+   later, see §14) is a software stand-in for the *analysis pipeline* a real measurement campaign's
+   data would flow through; it is explicitly not a substitute for commissioning the campaign
+   itself.
+
+**New, added as the codebase grew past what this list originally covered:**
+
+6. **Decide whether to pursue a real `rustc_codegen_raisa` backend.** `raisa-frontend` (see §12's
+   "Interface A update") closed the specific, previously-flagged weakness where a kernel author
+   had to hand-type each tensor's ownership permission with nothing checking it — it derives that
+   from real, compiler-checked Rust signatures instead. It deliberately does not attempt the full
+   backend (compiling an entire kernel *body* automatically, hooked into `rustc`'s unstable
+   internals) — that remains a real, scoped, but substantial follow-on decision for the team to
+   make explicitly, not something to assume is either "still needed" or "no longer needed."
+7. **Start the formal verification workstream** (report §10.2 step 5) — explicitly out of scope
+   everywhere in this codebase and not attempted anywhere. No longer blocked by anything else on
+   this list; it can start independently.

@@ -1,0 +1,14 @@
+[package]
+name = "raisa-characterization"
+version = "0.1.0"
+description = "Phase 1 (photonic test structures) software stand-in: fits a thermal-drift and precision/noise model from test-chip-style measurement samples and feeds the result back into SchedulerConfig/MachineConfig, and into a compiled Program's PHO.CALIBRATE placement (report section 6.4, Open Problem 6.1)."
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+raisa-types = { workspace = true }
+raisa-isa = { workspace = true }
+raisa-scheduler = { workspace = true }
+raisa-sim = { workspace = true }

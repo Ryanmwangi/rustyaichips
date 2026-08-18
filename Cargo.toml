@@ -21,6 +21,7 @@ members = [
     "crates/raisa-core",
     "crates/raisa-sim",
     "crates/raisa-runtime",
+    "crates/raisa-characterization",
 ]
 
 [workspace.package]
@@ -37,3 +38,4 @@ raisa-scheduler = { path = "crates/raisa-scheduler" }
 raisa-core = { path = "crates/raisa-core" }
 raisa-sim = { path = "crates/raisa-sim" }
 raisa-runtime = { path = "crates/raisa-runtime" }
+raisa-characterization = { path = "crates/raisa-characterization" }

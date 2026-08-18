@@ -1,0 +1,12 @@
+[package]
+name = "raisa-sim"
+version = "0.1.0"
+description = "The RAISA instruction-set simulator: a software-only model of a RustyAIChip tile (report Phase 0 deliverable) that executes a raisa_isa::Program and enforces the ownership/lifetime rules a real hardware MMU would."
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+raisa-types = { workspace = true }
+raisa-isa = { workspace = true }

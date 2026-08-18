@@ -43,6 +43,7 @@ fn main() {
         num_sram_banks: 4,
         num_photonic_slots: 2,
         photonic_quant_bits: 8, // report Table 2's activation/weight target
+        ..Default::default()
     };
     let kernel = builder
         .compile(&config)

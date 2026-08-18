@@ -19,6 +19,11 @@
 //!   (`OWN.*`, `BORROW.*`, `LFT.*`, `KILL`) and static-dataflow bookkeeping
 //!   (`SCHEDULE.EMIT`, `PULSE.WAIT`) around the tensor/photonic and
 //!   non-linear instructions the graph already specifies.
+//! - [`budget`] is the Phase 2 ("electronic tile") check: it confirms a
+//!   [`SchedulerConfig`] and the tensors it was used to schedule actually
+//!   fit inside a `raisa_types::TileBudget` (report Table 1), instead of
+//!   just trusting that whatever bank/slot counts were configured are
+//!   physically realizable.
 //!
 //! ## Honesty about scope
 //!
@@ -48,6 +53,12 @@ use std::fmt;
 pub struct SchedulerConfig {
     pub num_sram_banks: u32,
     pub num_photonic_slots: u32,
+    /// Bytes of storage one SRAM bank provides. Combined with
+    /// `num_sram_banks`, this is what [`budget::validate_config`] checks
+    /// against a `raisa_types::TileBudget`'s total SRAM figure, and what
+    /// [`budget::validate_tensor_sizes`] checks each individual tensor's
+    /// footprint against.
+    pub bank_bytes: u64,
     /// Bits used to encode activations/weights going into the photonic
     /// core (report §6.3 target: 6-8 bit). Threaded through to `codegen`
     /// so `PHO.LOAD_WEIGHTS` records the precision it was scheduled at.
@@ -59,6 +70,10 @@ impl Default for SchedulerConfig {
         SchedulerConfig {
             num_sram_banks: 8,
             num_photonic_slots: 4,
+            // 8 banks x 3 MiB = 24 MiB, matching TileBudget::default()'s
+            // Table 1 SRAM figure exactly, so the two defaults agree with
+            // each other out of the box.
+            bank_bytes: 3 * 1024 * 1024,
             photonic_quant_bits: 8,
         }
     }
@@ -335,6 +350,98 @@ pub mod codegen {
     }
 }
 
+pub mod budget {
+    //! Phase 2 ("electronic tile fabricated and validated independently",
+    //! report Roadmap §13) software stand-in: with no real tile to
+    //! fabricate in this workspace, this module instead checks a
+    //! [`SchedulerConfig`] — and the tensors it was used to schedule —
+    //! against a [`raisa_types::TileBudget`] (report Table 1), so "does
+    //! this design point fit the target tile" has a concrete, checkable
+    //! answer.
+    use super::*;
+    use raisa_types::TileBudget;
+
+    #[derive(Debug, Clone, PartialEq)]
+    pub enum BudgetError {
+        /// The scheduler was configured to use more SRAM than the tile
+        /// budget provides (`num_sram_banks * bank_bytes > budget.sram_bytes`).
+        ConfigExceedsSram { requested_bytes: u64, budget_bytes: u64 },
+        /// The scheduler was configured with more photonic weight-bank
+        /// slots than the tile budget declares available.
+        ConfigExceedsPhotonicSlots { requested: u32, budget: u32 },
+        /// One tensor's byte footprint (`shape.num_elements() *
+        /// dtype.size_bytes()`) exceeds a single SRAM bank's capacity —
+        /// caught even when the *count* of concurrently-live tensors was
+        /// otherwise schedulable.
+        TensorExceedsBankCapacity {
+            tensor: TensorId,
+            tensor_bytes: u64,
+            bank_bytes: u64,
+        },
+    }
+
+    impl fmt::Display for BudgetError {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            match self {
+                BudgetError::ConfigExceedsSram { requested_bytes, budget_bytes } => write!(
+                    f,
+                    "scheduler config requests {requested_bytes} bytes of SRAM, but the tile budget only provides {budget_bytes}"
+                ),
+                BudgetError::ConfigExceedsPhotonicSlots { requested, budget } => write!(
+                    f,
+                    "scheduler config requests {requested} photonic weight-bank slots, but the tile budget only provides {budget}"
+                ),
+                BudgetError::TensorExceedsBankCapacity { tensor, tensor_bytes, bank_bytes } => write!(
+                    f,
+                    "{tensor} needs {tensor_bytes} bytes, which does not fit in one {bank_bytes}-byte SRAM bank"
+                ),
+            }
+        }
+    }
+
+    impl std::error::Error for BudgetError {}
+
+    /// Check that `config`'s total requested SRAM (`num_sram_banks *
+    /// bank_bytes`) and photonic slot count both fit within `budget`.
+    /// This is independent of any particular kernel - it validates the
+    /// *design point*, not a specific compiled program.
+    pub fn validate_config(config: &SchedulerConfig, budget: &TileBudget) -> Result<(), BudgetError> {
+        let requested_bytes = config.num_sram_banks as u64 * config.bank_bytes;
+        if requested_bytes > budget.sram_bytes {
+            return Err(BudgetError::ConfigExceedsSram {
+                requested_bytes,
+                budget_bytes: budget.sram_bytes,
+            });
+        }
+        if config.num_photonic_slots > budget.photonic_weight_slots {
+            return Err(BudgetError::ConfigExceedsPhotonicSlots {
+                requested: config.num_photonic_slots,
+                budget: budget.photonic_weight_slots,
+            });
+        }
+        Ok(())
+    }
+
+    /// Check that every tensor in `graph` fits within one SRAM bank of
+    /// `config`'s declared `bank_bytes` size. A kernel can pass
+    /// [`alloc::schedule`] (enough *banks* for the concurrently-live
+    /// tensor count) while still failing this check (one tensor too big
+    /// for a single bank) - the two checks catch different failure modes.
+    pub fn validate_tensor_sizes(graph: &Graph, config: &SchedulerConfig) -> Result<(), BudgetError> {
+        for (&id, cap) in graph.tensors() {
+            let tensor_bytes = cap.shape.num_elements() as u64 * cap.dtype.size_bytes();
+            if tensor_bytes > config.bank_bytes {
+                return Err(BudgetError::TensorExceedsBankCapacity {
+                    tensor: id,
+                    tensor_bytes,
+                    bank_bytes: config.bank_bytes,
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -441,5 +548,51 @@ mod tests {
         for &id in g.outputs() {
             assert!(!killed.contains(&id));
         }
+    }
+
+    #[test]
+    fn default_config_fits_default_tile_budget() {
+        // The default SchedulerConfig (8 banks x 3 MiB) and the default
+        // TileBudget (24 MiB, report Table 1) were deliberately chosen to
+        // agree exactly.
+        let config = SchedulerConfig::default();
+        let tile_budget = raisa_types::TileBudget::default();
+        assert!(budget::validate_config(&config, &tile_budget).is_ok());
+    }
+
+    #[test]
+    fn oversized_sram_request_is_rejected_by_budget_check() {
+        let config = SchedulerConfig {
+            num_sram_banks: 100, // 100 * 3MiB is far more than Table 1's 24 MiB
+            ..Default::default()
+        };
+        let tile_budget = raisa_types::TileBudget::default();
+        assert!(matches!(
+            budget::validate_config(&config, &tile_budget),
+            Err(budget::BudgetError::ConfigExceedsSram { .. })
+        ));
+    }
+
+    #[test]
+    fn a_tensor_too_large_for_one_bank_is_rejected() {
+        let mut g = Graph::new();
+        // 2048 x 2048 f32 = 16 MiB, larger than the default 3 MiB bank.
+        let _huge = g.input(Shape::new(vec![2048, 2048]), DType::F32, Permission::Exclusive);
+        g.finalize();
+
+        let config = SchedulerConfig::default();
+        assert!(matches!(
+            budget::validate_tensor_sizes(&g, &config),
+            Err(budget::BudgetError::TensorExceedsBankCapacity { .. })
+        ));
+    }
+
+    #[test]
+    fn attention_scores_kernel_fits_the_default_tile_budget() {
+        let g = attention_scores_graph();
+        let config = SchedulerConfig::default();
+        let tile_budget = raisa_types::TileBudget::default();
+        assert!(budget::validate_config(&config, &tile_budget).is_ok());
+        assert!(budget::validate_tensor_sizes(&g, &config).is_ok());
     }
 }

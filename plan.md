@@ -289,6 +289,20 @@ weight bank under sustained load, on fabricated test structures, before a provab
 Interface E is the most schedule-risky: it depends on unbuilt experimental hardware results
 (§9), and the compiler's precision-handling code cannot be finalized until it's characterized.
 
+**Interface A update:** the codebase's original SDK (`raisa-core::KernelBuilder`) required a
+kernel author to hand-type each tensor's ownership permission (Exclusive/Shared), with nothing
+checking it — a real weakness flagged during project review, since it silently reintroduced the
+"trust the human, don't verify" failure mode the whole architecture exists to eliminate. This is
+now closed for the permission-typing piece specifically: `raisa-frontend` compiles an ordinary
+Rust function signature with the real, unmodified, stable `rustc` (via `rustc --emit=mir` — no
+nightly, no unstable internal APIs) and derives Exclusive/Shared from whether the real compiler
+treated each parameter as owned or borrowed, catching genuinely invalid signatures as real
+compile errors. This does **not** close the larger Interface A gap — a full `rustc_codegen_raisa`
+backend that also compiles a kernel's *body* automatically remains unimplemented, for the reasons
+in `raisa-core`'s module docs — but it removes the single most consequential hand-typed,
+unverified input from the pipeline. See `raisa-frontend`'s module docs and README's "Scope and
+honesty" section for the full account.
+
 ---
 
 ## 13. Unknowns That Must Never Be Treated as Finished Requirements

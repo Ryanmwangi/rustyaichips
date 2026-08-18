@@ -24,9 +24,10 @@ assuming any particular claim in the original report is "done."
 ## Quick start
 
 ```sh
-cargo test --workspace                             # 53 tests across 9 crates
+cargo test --workspace                             # 61 tests across 10 crates
 cargo run -p raisa-runtime --example attention_head # the full compiler pipeline, end to end
 cargo run -p raisa-runtime --example multi_tile_pipeline  # + routed across a 2-tile package
+cargo run -p raisa-frontend --example attention_scores    # + Permission derived from real rustc
 cargo run -p raisa-cli -- demo                      # the same pipeline via the raisactl CLI
 ```
 
@@ -34,9 +35,13 @@ The `attention_head` example compiles report Listing 1's `attention_scores`
 kernel (`Q @ K^T`), runs it through every stage of the pipeline, and
 prints the compiled RAISA program, each tensor's computed lifetime
 interval, the numeric result, and a full instruction-by-instruction
-execution trace. `raisactl` (run `cargo run -p raisa-cli -- help` for the
-full list) wraps the same pipeline plus the Phase 1/2 stand-ins into a
-single command-line entry point.
+execution trace. The `attention_scores` example (in `raisa-frontend`)
+runs the same kernel but derives its `Permission` values by actually
+compiling a real Rust signature with `rustc` and reading the result,
+instead of a human typing `Exclusive`/`Shared` in by hand. `raisactl`
+(run `cargo run -p raisa-cli -- help` for the full list) wraps the core
+pipeline plus the Phase 1/2 stand-ins into a single command-line entry
+point.
 
 ## Architecture
 
@@ -44,6 +49,12 @@ single command-line entry point.
  Rust application
         │  writes Rust against the SDK
         ▼
+ ┌──────────────────┐
+ │  raisa-frontend   │  Compiles an ordinary Rust signature with the REAL
+ │  (real rustc)     │  rustc, reads its MIR output, derives Permission
+ └────────┬──────────┘  (Exclusive/Shared) instead of it being hand-typed.
+          │ real, compiler-checked Permission values
+          ▼
  ┌─────────────────┐
  │   raisa-core     │  SDK: Tensor, KernelBuilder — report Listing 1's
  │   (the "SDK")    │  developer-facing surface. KernelBuilder::compile()
@@ -102,6 +113,7 @@ diagram is not aspirational.
 | [`raisa-ir`](crates/raisa-ir) | §10.2 step 2 | RAIR: the dataflow graph `Graph` builder, plus lifetime-interval computation. |
 | [`raisa-isa`](crates/raisa-isa) | §5.1 | RAISA: the `Instruction` enum and `Program` container. |
 | [`raisa-scheduler`](crates/raisa-scheduler) | §5.3, §10.2 steps 3–4, Table 1 | Static SRAM/photonic-bank allocation (`alloc`), RAISA codegen (`codegen`), Table-1 budget validation (`budget`). |
+| [`raisa-frontend`](crates/raisa-frontend) | §2.3, Def. 5.1 | Derives real `Permission`s by compiling an ordinary Rust signature with real `rustc` and reading its MIR output. |
 | [`raisa-core`](crates/raisa-core) | Listing 1, §10.1 | The SDK: `Tensor`, `KernelBuilder`. What a kernel author writes against. |
 | [`raisa-sim`](crates/raisa-sim) | §6, §7, §8, §9 | The RAISA instruction-set simulator: `Machine`, plus multi-tile `Package`/`Rack`. |
 | [`raisa-runtime`](crates/raisa-runtime) | §7, §8, plan.md Interface D | `Device`: loads compiled kernels, manages agent contexts/KV-cache/tool calls, model partitioning. |
@@ -124,12 +136,16 @@ If you are new here, read in this order:
    — run it (`cargo run -p raisa-runtime --example attention_head`) and
    read it top to bottom. It touches every crate in the pipeline in
    under 100 lines and prints its own intermediate state at each stage.
-4. From there, each crate's top-of-file module doc comment (`//!` at the
+4. **[`crates/raisa-frontend/examples/attention_scores.rs`](crates/raisa-frontend/examples/attention_scores.rs)**
+   — the same kernel, but its `Permission` values come from actually
+   compiling a real Rust signature with `rustc` first. Shows exactly
+   where the one remaining hand-typed gap in the pipeline was closed.
+5. From there, each crate's top-of-file module doc comment (`//!` at the
    top of `src/lib.rs`) explains what that crate is, which report section
    it implements, and — where relevant — exactly what it *doesn't*
    implement and why. Every non-trivial function has a doc comment tying
    it back to a specific part of the report.
-5. Tests live in a `#[cfg(test)] mod tests` block at the bottom of each
+6. Tests live in a `#[cfg(test)] mod tests` block at the bottom of each
    `src/lib.rs` (idiomatic Rust). They double as executable examples of
    each crate's API — e.g. `raisa-scheduler`'s tests directly demonstrate
    Conjecture 5.1's bank-reuse claim on a concrete three-tensor graph.
@@ -155,13 +171,28 @@ solved, here is exactly what this codebase does and does not do:
   `quantization_error_shrinks_as_bit_width_grows` test).
 
 **What's a deliberate, documented stand-in:**
-- **There is no real `rustc_codegen_raisa` backend.** `raisa-core`'s
-  `KernelBuilder` is a builder API that produces the same downstream
-  artifact (a finalized graph with lifetime intervals) a real `rustc`
-  backend would, without forking `rustc` or hooking its unstable
-  internals — a project on the order of months of dedicated
-  compiler-engineering effort in its own right. See `raisa-core`'s module
-  docs for the full reasoning.
+- **There is no real `rustc_codegen_raisa` backend that compiles a whole
+  kernel body automatically.** `raisa-core`'s `KernelBuilder` is a builder
+  API that produces the same downstream artifact (a finalized graph with
+  lifetime intervals) a real `rustc` backend would, without forking
+  `rustc` or hooking its unstable internals — a project on the order of
+  months of dedicated compiler-engineering effort in its own right. See
+  `raisa-core`'s module docs for the full reasoning.
+  - **One specific piece of that gap is closed for real**, though:
+    `KernelBuilder::input`'s `Permission` argument used to be something a
+    kernel author had to type by hand, with nothing checking it.
+    `raisa-frontend` now derives it by actually compiling an ordinary
+    Rust function signature with the real, unmodified, stable `rustc`
+    (`rustc --emit=mir` — no nightly, no unstable internal APIs) and
+    reading whether the compiler treated each parameter as owned or
+    borrowed. A genuinely invalid signature now produces a real compiler
+    error. What's still a stand-in: this only covers a kernel's
+    *signature*, not its body (the actual `matmul_transposed(...)` calls
+    are still built via `KernelBuilder`'s explicit method calls, same as
+    before), and a `Shared` permission's exact fraction (`π < 1`) is
+    still a placeholder, since ordinary Rust's borrow checker doesn't
+    count borrows numerically. See `raisa-frontend`'s module docs for the
+    full account of what this does and doesn't claim.
 - **Lifetime intervals are computed structurally from the graph's
   def-use chains**, not read out of a real borrow checker. For
   straight-line code (all this workspace builds today) this produces the
@@ -218,12 +249,17 @@ Never Be Treated as Finished Requirements."
 
 ```sh
 cargo build --workspace          # build every crate
-cargo test --workspace           # run all unit + doc tests (53 today)
+cargo test --workspace           # run all unit + doc tests (61 today)
 cargo clippy --workspace --all-targets   # lint
 cargo run -p raisa-runtime --example attention_head       # run the compiler-pipeline demo
 cargo run -p raisa-runtime --example multi_tile_pipeline  # + routed across a 2-tile package
+cargo run -p raisa-frontend --example attention_scores    # + Permission derived from real rustc
 cargo run -p raisa-cli -- demo|budget|characterize         # the CLI over all of the above
 ```
+
+`raisa-frontend`'s tests and example shell out to `rustc` directly, so
+they require a working `rustc` on `PATH` — true for any machine that can
+already build this workspace.
 
 Each crate can also be built/tested in isolation with `-p <crate-name>`,
 which is usually faster while iterating on one part of the pipeline.

@@ -1,0 +1,184 @@
+# RustyAIChip
+
+A software implementation of the **Phase 0** deliverables described in
+Tilil Engineering Group's technical report TR-TEG-2026-RAC-001,
+*"RustyAIChip: A Rust-Native, Deterministic-Dataflow, Partly-Photonic
+Accelerator Architecture for Agentic AI Workloads"* — a proposal for a
+Rust-native, deterministic-dataflow, partly-photonic AI accelerator. See
+[`plan.md`](plan.md) for the full project plan this codebase implements a
+slice of; `plan.md` §1–§17 summarizes every part of the report this
+codebase draws on.
+
+This repository is **not** a fabricated chip, and it is **not** a fork of
+`rustc`. It is a complete, working, tested, pure-software model of the
+compiler pipeline and runtime the report describes — from an ergonomic
+Rust SDK, through an intermediate representation and a static scheduler,
+down to an instruction set and a simulator that actually executes it and
+enforces the ownership/lifetime rules the hardware is supposed to
+guarantee. Read the **[Scope and honesty](#scope-and-honesty)** section
+below before assuming any particular claim in the original report is
+"done."
+
+## Quick start
+
+```sh
+cargo test --workspace                             # 28 tests across 7 crates
+cargo run -p raisa-runtime --example attention_head # the full pipeline, end to end
+```
+
+The example compiles report Listing 1's `attention_scores` kernel
+(`Q @ K^T`), runs it through every stage of the pipeline, and prints the
+compiled RAISA program, each tensor's computed lifetime interval, the
+numeric result, and a full instruction-by-instruction execution trace.
+
+## Architecture
+
+```
+ Rust application
+        │  writes Rust against the SDK
+        ▼
+ ┌─────────────────┐
+ │   raisa-core     │  SDK: Tensor, KernelBuilder — report Listing 1's
+ │   (the "SDK")    │  developer-facing surface. KernelBuilder::compile()
+ └────────┬─────────┘  drives everything below.
+          │
+          ▼
+ ┌─────────────────┐
+ │   raisa-ir       │  RAIR: a dataflow graph of tensor/photonic and
+ │   ("RAIR")       │  non-linear ops. Graph::finalize() computes a
+ └────────┬─────────┘  def-use lifetime interval per tensor.
+          │
+          ▼
+ ┌─────────────────┐
+ │ raisa-scheduler  │  Static scheduler (alloc::schedule): interval-graph
+ │                  │  coloring assigns SRAM banks + photonic weight-bank
+ │                  │  slots from lifetime intervals (Conjecture 5.1).
+ │                  │  codegen::lower() emits a RAISA Program.
+ └────────┬─────────┘
+          │
+          ▼
+ ┌─────────────────┐
+ │   raisa-isa      │  RAISA: the Instruction enum (all 6 report §5.1
+ │   ("RAISA")      │  classes) and the Program container.
+ └────────┬─────────┘
+          │
+          ▼
+ ┌─────────────────┐      ┌──────────────────┐
+ │  raisa-runtime   │─────▶│    raisa-sim     │  Machine: executes a
+ │  Device<Machine> │      │  ("the chip")     │  Program, enforces
+ │  agent contexts, │      └──────────────────┘  ownership/lifetime rules,
+ │  KV-cache,       │                             models the photonic
+ │  tool calls      │                             core's precision budget.
+ └──────────────────┘
+```
+
+Every arrow above is a real Rust dependency between real crates you can
+build and test independently (`cargo test -p raisa-ir`, etc.) — this
+diagram is not aspirational.
+
+| Crate | Report section(s) | What it is |
+|---|---|---|
+| [`raisa-types`](crates/raisa-types) | §5.2 (Def. 5.1) | Dependency-free vocabulary: `TensorCapability`, `Permission`, `Residency`, `LifetimeInterval`. |
+| [`raisa-ir`](crates/raisa-ir) | §10.2 step 2 | RAIR: the dataflow graph `Graph` builder, plus lifetime-interval computation. |
+| [`raisa-isa`](crates/raisa-isa) | §5.1 | RAISA: the `Instruction` enum and `Program` container. |
+| [`raisa-scheduler`](crates/raisa-scheduler) | §5.3, §10.2 steps 3–4 | Static SRAM/photonic-bank allocation (`alloc`) + RAISA codegen (`codegen`). |
+| [`raisa-core`](crates/raisa-core) | Listing 1, §10.1 | The SDK: `Tensor`, `KernelBuilder`. What a kernel author writes against. |
+| [`raisa-sim`](crates/raisa-sim) | §6, §7, §8 | The RAISA instruction-set simulator: `Machine`. |
+| [`raisa-runtime`](crates/raisa-runtime) | §8, plan.md Interface D | `Device`: loads compiled kernels, manages agent contexts/KV-cache/tool calls. |
+
+## How to navigate this codebase
+
+If you are new here, read in this order:
+
+1. **[`plan.md`](plan.md)** — the project plan, including the
+   classification of every report claim as existing technology, an
+   engineering target, an implementation task, or an open research
+   question. This tells you what this codebase is *supposed* to be a
+   piece of.
+2. **[`crates/raisa-types/src/lib.rs`](crates/raisa-types/src/lib.rs)** —
+   five minutes here gives you the vocabulary (`TensorId`, `Permission`,
+   `LifetimeInterval`, ...) that every other crate's doc comments assume.
+3. **[`crates/raisa-runtime/examples/attention_head.rs`](crates/raisa-runtime/examples/attention_head.rs)**
+   — run it (`cargo run -p raisa-runtime --example attention_head`) and
+   read it top to bottom. It touches every crate in the pipeline in
+   under 100 lines and prints its own intermediate state at each stage.
+4. From there, each crate's top-of-file module doc comment (`//!` at the
+   top of `src/lib.rs`) explains what that crate is, which report section
+   it implements, and — where relevant — exactly what it *doesn't*
+   implement and why. Every non-trivial function has a doc comment tying
+   it back to a specific part of the report.
+5. Tests live in a `#[cfg(test)] mod tests` block at the bottom of each
+   `src/lib.rs` (idiomatic Rust). They double as executable examples of
+   each crate's API — e.g. `raisa-scheduler`'s tests directly demonstrate
+   Conjecture 5.1's bank-reuse claim on a concrete three-tensor graph.
+
+## Scope and honesty
+
+Per `plan.md`'s explicit instruction not to treat every report claim as
+solved, here is exactly what this codebase does and does not do:
+
+**What's real and fully implemented:**
+- The whole compiler pipeline (SDK → RAIR → static scheduler → RAISA)
+  runs on real Rust code today, with real tests, for straight-line
+  (acyclic) kernels.
+- The static scheduler's SRAM/photonic-bank allocator is a genuine
+  interval-graph-coloring implementation, not a stub — see
+  `raisa-scheduler`'s tests for a worked example of bank reuse.
+- The simulator enforces ownership/lifetime rules for real: reading a
+  killed or evicted tensor is a hard `Err`, not a comment.
+- The simulator's photonic-core numeric model actually quantizes
+  activations/weights and re-quantizes through a configurable-bit-width
+  ADC pass, so a compiled kernel's result changes measurably with the
+  configured precision (see `raisa-sim`'s
+  `quantization_error_shrinks_as_bit_width_grows` test).
+
+**What's a deliberate, documented stand-in:**
+- **There is no real `rustc_codegen_raisa` backend.** `raisa-core`'s
+  `KernelBuilder` is a builder API that produces the same downstream
+  artifact (a finalized graph with lifetime intervals) a real `rustc`
+  backend would, without forking `rustc` or hooking its unstable
+  internals — a project on the order of months of dedicated
+  compiler-engineering effort in its own right. See `raisa-core`'s module
+  docs for the full reasoning.
+- **Lifetime intervals are computed structurally from the graph's
+  def-use chains**, not read out of a real borrow checker. For
+  straight-line code (all this workspace builds today) this produces the
+  same information content a real lifetime analysis would; it says
+  nothing about correctness for code a real borrow checker would reject.
+- **The photonic noise model is an engineering approximation**, not a
+  physically validated one (report §6.3's precision targets, and Open
+  Problem 6.1's thermal-drift question, are both explicitly unmeasured in
+  the report itself).
+- **`NL.ROPE`'s implementation is a simplified placeholder**, not a
+  faithful RoPE — it exists to exercise the instruction path and confirm
+  shape preservation, not to be numerically correct against a real
+  rotary-embedding schedule.
+
+**What's out of scope entirely (and tracked in `plan.md` as such):**
+- Real silicon, real optics, real thermal characterization.
+- Multi-tile / multi-package / RustyLink congestion modeling (RustyLink
+  is deterministic-latency by design, so there is nothing to model beyond
+  the fixed per-hop delay `Instruction::TileRoute` already carries).
+- **Open Problem 5.1**: recurrent/autoregressive-decode scheduling (a
+  growing KV-cache). `raisa-ir::Graph` only ever builds acyclic,
+  straight-line kernels, and `raisa-scheduler` is only validated for that
+  case. See `plan.md` §8 and §13.
+- Formal verification of the codegen pipeline (report §10.2 step 5).
+
+If you're looking for the list of open research questions this codebase
+deliberately does *not* resolve, see `plan.md` §13, "Unknowns That Must
+Never Be Treated as Finished Requirements."
+
+## Development
+
+```sh
+cargo build --workspace          # build every crate
+cargo test --workspace           # run all unit + doc tests (28 today)
+cargo clippy --workspace --all-targets   # lint
+cargo run -p raisa-runtime --example attention_head   # run the demo
+```
+
+Each crate can also be built/tested in isolation with `-p <crate-name>`,
+which is usually faster while iterating on one part of the pipeline.
+
+There is no `unsafe` anywhere in this workspace, and none is needed.

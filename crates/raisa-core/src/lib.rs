@@ -47,12 +47,23 @@
 //! computed lifetime intervals) **through an explicit builder API
 //! instead**, so every crate downstream of the front end — `raisa-ir`,
 //! `raisa-scheduler`, `raisa-isa`, `raisa-sim`, `raisa-runtime` — can be
-//! fully implemented and exercised today. `KernelBuilder::input`'s
-//! `Permission` argument is the one piece of information a real
-//! `#[raisa_kernel]` macro would infer automatically from whether a
-//! parameter is taken by value (`Permission::Exclusive`) or by shared
-//! reference (`Permission::Shared`); here the kernel author states it
-//! directly.
+//! fully implemented and exercised today.
+//!
+//! `KernelBuilder::input`'s `Permission` argument is the one piece of
+//! information a real `#[raisa_kernel]` macro would infer automatically
+//! from whether a parameter is taken by value (`Permission::Exclusive`)
+//! or by shared reference (`Permission::Shared`) — the example above
+//! still has the kernel author state it directly, as a plain argument.
+//! **That specific gap now has a real, non-hand-typed alternative**: the
+//! sibling crate `raisa-frontend` derives it by actually compiling an
+//! ordinary Rust function signature with the real, unmodified `rustc`
+//! and reading whether each parameter was by-value or by-reference out
+//! of the compiler's own output — see `raisa-frontend`'s module docs and
+//! its `examples/attention_scores.rs` for the full loop (real signature
+//! in, real `Permission`s out, straight into `KernelBuilder::input`
+//! exactly as here). It does not touch the larger gap: a full
+//! `rustc_codegen_raisa` backend that also compiles a kernel's *body*
+//! automatically is still not implemented, for the reasons below.
 //!
 //! See the root README's "Scope and honesty" section for the full picture
 //! of what is and is not implemented in this workspace.

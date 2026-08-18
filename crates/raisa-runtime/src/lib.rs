@@ -232,6 +232,103 @@ impl<B: DeviceBackend> Device<B> {
         self.backend.run_program(&program, inputs)?;
         Ok(())
     }
+
+    /// Service several agent "turns" - `(context, result tensor id, tool
+    /// result)` triples - strictly in the given order, each turn being a
+    /// full issue-then-await cycle. Report Remark 8.1 frames
+    /// `TOOLCALL.AWAIT` as hardware realizing an `.await` point "whose
+    /// executor is the static dataflow scheduler rather than a software
+    /// runtime": this method is that executor, made concrete as the
+    /// simplest possible policy (strict round-robin over whatever order
+    /// the caller supplies) rather than true concurrency, since this
+    /// simulator is single-threaded and has no real external tool
+    /// latency to interleave around. Returns the allocated
+    /// [`ToolCallId`] for each turn, in order.
+    pub fn round_robin_tool_calls(
+        &mut self,
+        turns: &[(CtxId, TensorId, Vec<f32>)],
+    ) -> Result<Vec<ToolCallId>, RuntimeError> {
+        let mut calls = Vec::with_capacity(turns.len());
+        for (ctx, into, result) in turns {
+            let call = self.issue_tool_call(*ctx)?;
+            self.await_tool_call(*ctx, call, *into, result.clone())?;
+            calls.push(call);
+        }
+        Ok(calls)
+    }
+}
+
+/// Model partitioning across packages (report §7: "the compiler
+/// statically partitioning layers/experts across packages"; plan.md
+/// §5.8's "model partitioning across tiles/packages" deliverable).
+///
+/// Both functions only decide *which* package index each layer is
+/// assigned to - actually placing a layer's compiled kernel onto a
+/// specific `raisa_sim::Package`/tile is the caller's job (typically:
+/// compile each layer's kernel with `raisa-core`, then run it against
+/// `rack.package_mut(assignment[layer])`).
+pub mod partition {
+    /// Assign `num_layers` sequential layers to `num_packages` packages,
+    /// round-robin. Simple and predictable, but only appropriate when
+    /// every layer costs roughly the same to hold (report §7's default
+    /// assumption for a uniform transformer stack).
+    pub fn round_robin(num_layers: usize, num_packages: usize) -> Vec<usize> {
+        assert!(num_packages > 0, "need at least one package to partition across");
+        (0..num_layers).map(|layer| layer % num_packages).collect()
+    }
+
+    /// Assign layers of possibly-uneven weight (e.g. bytes of parameters,
+    /// for a mixture-of-experts model whose experts differ in size) to
+    /// `num_packages` packages by always placing the next layer on
+    /// whichever package currently holds the least cumulative weight.
+    /// This is the partitioning strategy an uneven model needs, where
+    /// `round_robin`'s even split would leave some packages overloaded.
+    pub fn least_loaded(layer_weights: &[u64], num_packages: usize) -> Vec<usize> {
+        assert!(num_packages > 0, "need at least one package to partition across");
+        let mut load = vec![0u64; num_packages];
+        let mut assignment = Vec::with_capacity(layer_weights.len());
+        for &weight in layer_weights {
+            let (lightest, _) = load
+                .iter()
+                .enumerate()
+                .min_by_key(|&(_, &l)| l)
+                .expect("num_packages > 0 was asserted above");
+            load[lightest] += weight;
+            assignment.push(lightest);
+        }
+        assignment
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn round_robin_distributes_evenly() {
+            let assignment = round_robin(6, 3);
+            assert_eq!(assignment, vec![0, 1, 2, 0, 1, 2]);
+        }
+
+        #[test]
+        fn least_loaded_balances_uneven_layer_weights_better_than_round_robin() {
+            // Four layers of very different size: round-robin across 2
+            // packages would put layers [0,2] on package 0 and [1,3] on
+            // package 1 regardless of size, which is badly unbalanced
+            // here (10+1=11 vs 2+8=10 happens to be close, so use a
+            // clearer skew).
+            let weights = vec![100, 1, 1, 1];
+            let assignment = least_loaded(&weights, 2);
+            // the huge layer (100) should end up alone on one package.
+            let huge_package = assignment[0];
+            for (i, &w) in weights.iter().enumerate().skip(1) {
+                let _ = w;
+                assert_ne!(
+                    assignment[i], huge_package,
+                    "small layers should be steered away from the package already holding the huge layer"
+                );
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -305,5 +402,25 @@ mod tests {
 
         device.kv_evict(ctx, tensor).unwrap();
         assert!(device.read_tensor(tensor).is_err());
+    }
+
+    #[test]
+    fn round_robin_services_contexts_in_the_given_order() {
+        let mut device = Device::new(MachineConfig::default());
+        let ctx_a = device.spawn_context().unwrap();
+        let ctx_b = device.spawn_context().unwrap();
+
+        let calls = device
+            .round_robin_tool_calls(&[
+                (ctx_a, TensorId(100), vec![1.0]),
+                (ctx_b, TensorId(101), vec![2.0]),
+                (ctx_a, TensorId(102), vec![3.0]),
+            ])
+            .unwrap();
+
+        assert_eq!(calls.len(), 3);
+        assert_eq!(device.read_tensor(TensorId(100)).unwrap(), vec![1.0]);
+        assert_eq!(device.read_tensor(TensorId(101)).unwrap(), vec![2.0]);
+        assert_eq!(device.read_tensor(TensorId(102)).unwrap(), vec![3.0]);
     }
 }
